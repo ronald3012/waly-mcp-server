@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "waly-crm": {
+      "command": "node",
+      "args": [
+        "/ABSOLUTE/PATH/TO/waly-crm/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "CRM_API_URL": "http://localhost:3000/api",
+        "CRM_BEARER_TOKEN": "your_chatwoot_bearer_token_here"
+      }
+    }
+  }
+}
