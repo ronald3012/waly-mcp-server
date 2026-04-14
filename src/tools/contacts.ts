@@ -83,7 +83,7 @@ export async function createContact(client: CRMApiClient, args: unknown) {
     phoneNumber: validators.contactPhone,
     clientStatus: validators.contactStatus.default('prospect'),
     labelIds: validators.labelIds,
-    additionalInfo: z.record(z.any()).optional(), // Custom attributes as object
+    customAttributes: z.record(z.any()).optional(),
   });
 
   const data = validateArgs(schema, args);
@@ -116,7 +116,7 @@ export async function updateContact(client: CRMApiClient, args: unknown) {
     phoneNumber: validators.contactPhone,
     clientStatus: validators.contactStatus,
     labelIds: validators.labelIds,
-    additionalInfo: z.record(z.any()).optional(),
+    customAttributes: z.record(z.any()).optional(),
   });
 
   const { contactId, ...updateData } = validateArgs(schema, args);
@@ -242,9 +242,9 @@ export const contactTools = [
           items: { type: 'string' },
           description: 'Array of label IDs to attach',
         },
-        additionalInfo: {
+        customAttributes: {
           type: 'object',
-          description: 'Custom attributes as key-value pairs',
+          description: 'Custom attributes as key-value pairs (e.g. {"esposa": "Juana", "CEO": "Pedro García", "instagram": "@empresa"})',
         },
       },
       required: ['name'],
@@ -282,9 +282,9 @@ export const contactTools = [
           items: { type: 'string' },
           description: 'Update labels',
         },
-        additionalInfo: {
+        customAttributes: {
           type: 'object',
-          description: 'Update custom attributes',
+          description: 'Custom attributes as key-value pairs (e.g. {"esposa": "Juana", "CEO": "Pedro García", "instagram": "@empresa"})',
         },
       },
       required: ['contactId'],
