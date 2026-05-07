@@ -82,6 +82,7 @@ export declare const dealTools: ({
             contactId?: undefined;
             labelIds?: undefined;
             expectedCloseAt?: undefined;
+            fieldValues?: undefined;
             status?: undefined;
             closedAt?: undefined;
         };
@@ -110,6 +111,7 @@ export declare const dealTools: ({
             contactId?: undefined;
             labelIds?: undefined;
             expectedCloseAt?: undefined;
+            fieldValues?: undefined;
             status?: undefined;
             closedAt?: undefined;
         };
@@ -170,6 +172,13 @@ export declare const dealTools: ({
             };
             expectedCloseAt: {
                 type: string;
+                description: string;
+            };
+            fieldValues: {
+                type: string;
+                additionalProperties: {
+                    type: string[];
+                };
                 description: string;
             };
             labelId?: undefined;
@@ -246,6 +255,13 @@ export declare const dealTools: ({
                 type: string;
                 description: string;
             };
+            fieldValues: {
+                type: string;
+                additionalProperties: {
+                    type: string[];
+                };
+                description: string;
+            };
             pipelineId?: undefined;
             labelId?: undefined;
             search?: undefined;
@@ -278,12 +294,52 @@ export declare const dealTools: ({
             contactId?: undefined;
             labelIds?: undefined;
             expectedCloseAt?: undefined;
+            fieldValues?: undefined;
+            status?: undefined;
+            closedAt?: undefined;
+        };
+        required: string[];
+    };
+} | {
+    name: string;
+    description: string;
+    inputSchema: {
+        type: string;
+        properties: {
+            pipelineId: {
+                type: string;
+                description: string;
+            };
+            stageId?: undefined;
+            labelId?: undefined;
+            assignedToId?: undefined;
+            priority?: undefined;
+            search?: undefined;
+            dealId?: undefined;
+            title?: undefined;
+            description?: undefined;
+            value?: undefined;
+            currency?: undefined;
+            contactId?: undefined;
+            labelIds?: undefined;
+            expectedCloseAt?: undefined;
+            fieldValues?: undefined;
             status?: undefined;
             closedAt?: undefined;
         };
         required: string[];
     };
 })[];
+/**
+ * List the custom field definitions configured for a pipeline (read-only).
+ * The agent uses this to know which keys, types, and options exist before populating fieldValues.
+ */
+export declare function listPipelineFields(client: CRMApiClient, args: unknown): Promise<{
+    success: boolean;
+    pipelineId: string;
+    fields: any;
+    note: string;
+}>;
 /**
  * Handle deal tool calls
  */

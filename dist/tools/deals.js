@@ -85,6 +85,9 @@ export async function createDeal(client, args) {
         assignedToId: validators.assignedToId,
         labelIds: validators.labelIds,
         expectedCloseAt: validators.dateString,
+        // Custom field values keyed by the field's technical key.
+        // Get available fields with list_pipeline_fields(pipelineId) before populating.
+        fieldValues: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     });
     const data = validateArgs(schema, args);
     const response = await client.post('/deals', data);
@@ -120,6 +123,9 @@ export async function updateDeal(client, args) {
         labelIds: validators.labelIds,
         expectedCloseAt: validators.dateString,
         closedAt: validators.dateString,
+        // Custom field values keyed by the field's technical key.
+        // Send empty string or null to clear an existing value.
+        fieldValues: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     });
     const { dealId, ...updateData } = validateArgs(schema, args);
     const response = await client.put(`/deals/${dealId}`, updateData);
@@ -295,6 +301,13 @@ export const dealTools = [
                     type: 'string',
                     description: 'Expected close date (ISO format)',
                 },
+                fieldValues: {
+                    type: 'object',
+                    additionalProperties: { type: ['string', 'number', 'boolean', 'null'] },
+                    description: 'Custom field values for this deal, keyed by the field\'s technical key (e.g. {"tipo_de_propiedad":"Casa","habitaciones":3}). ' +
+                        'Call list_pipeline_fields(pipelineId) first to know which keys are available and their types. ' +
+                        'Required fields will block creation if omitted.',
+                },
             },
             required: ['title', 'pipelineId', 'stageId'],
         },
@@ -360,6 +373,12 @@ export const dealTools = [
                     type: 'string',
                     description: 'Actual close date',
                 },
+                fieldValues: {
+                    type: 'object',
+                    additionalProperties: { type: ['string', 'number', 'boolean', 'null'] },
+                    description: 'Custom field values to update, keyed by the field\'s technical key. Send "" or null to clear an existing value. ' +
+                        'Only the keys you include are touched — others are left as-is.',
+                },
             },
             required: ['dealId'],
         },
@@ -410,7 +429,49 @@ export const dealTools = [
             required: ['dealId'],
         },
     },
+    {
+        name: 'list_pipeline_fields',
+        description: 'List the custom field definitions configured for a pipeline (read-only). ' +
+            'Use this BEFORE create_deal/update_deal to know which keys are available, their types ' +
+            '(text/textarea/number/currency/select/date/boolean) and which are required. ' +
+            'The returned `key` is what you use in the `fieldValues` parameter.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                pipelineId: { type: 'string', description: 'Pipeline ID whose custom fields you want to list' },
+            },
+            required: ['pipelineId'],
+        },
+    },
 ];
+/**
+ * List the custom field definitions configured for a pipeline (read-only).
+ * The agent uses this to know which keys, types, and options exist before populating fieldValues.
+ */
+export async function listPipelineFields(client, args) {
+    const schema = z.object({ pipelineId: validators.pipelineId });
+    const { pipelineId } = validateArgs(schema, args);
+    const response = await client.get(`/pipelines/${pipelineId}/fields`);
+    if (!response.success) {
+        throw new Error(`Failed to list pipeline fields: ${response.error}`);
+    }
+    const fields = (response.data || []).map((f) => ({
+        key: f.key,
+        name: f.name,
+        type: f.type,
+        options: f.options ?? null,
+        placeholder: f.placeholder ?? null,
+        required: !!f.required,
+        order: f.order,
+    }));
+    return {
+        success: true,
+        pipelineId,
+        fields,
+        note: 'Use the `key` of each field as the property name in `fieldValues` when calling create_deal or update_deal. ' +
+            'For type=select, the value must match one of the strings in `options`. For boolean, use true/false. For date, use ISO 8601 (YYYY-MM-DD).',
+    };
+}
 /**
  * Handle deal tool calls
  */
@@ -430,6 +491,8 @@ export async function handleDealTool(toolName, args, client) {
             return await deleteDeal(client, args);
         case 'get_deal_activities':
             return await getDealActivities(client, args);
+        case 'list_pipeline_fields':
+            return await listPipelineFields(client, args);
         default:
             throw new Error(`Unknown deal tool: ${toolName}`);
     }

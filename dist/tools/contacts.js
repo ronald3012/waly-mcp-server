@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { validators, validateArgs } from '../utils/validators.js';
-import { summarizeContact, limitArray, addResponseNote } from '../utils/response-formatter.js';
+import { summarizeContact, summarizeContactForDetails, limitArray, addResponseNote } from '../utils/response-formatter.js';
 /**
  * List contacts with optional filters
  * Returns summarized contacts to reduce token consumption
@@ -54,7 +54,31 @@ export async function getContactDetails(client, args) {
     if (!response.success) {
         throw new Error(`Failed to get contact details: ${response.error}`);
     }
-    return response.data;
+    return summarizeContactForDetails(response.data);
+}
+/**
+ * List the custom field definitions configured for contacts at the organization level (read-only).
+ */
+export async function listContactFields(client) {
+    const response = await client.get('/contact-fields');
+    if (!response.success) {
+        throw new Error(`Failed to list contact fields: ${response.error}`);
+    }
+    const fields = (response.data || []).map((f) => ({
+        key: f.key,
+        name: f.name,
+        type: f.type,
+        options: f.options ?? null,
+        placeholder: f.placeholder ?? null,
+        required: !!f.required,
+        order: f.order,
+    }));
+    return {
+        success: true,
+        fields,
+        note: 'Use the `key` of each field as the property name in `fieldValues` when calling create_contact or update_contact. ' +
+            'For type=select, the value must match one of the strings in `options`. For boolean, use true/false. For date, use ISO 8601 (YYYY-MM-DD).',
+    };
 }
 /**
  * Create a new contact
@@ -67,6 +91,9 @@ export async function createContact(client, args) {
         clientStatus: validators.contactStatus.default('prospect'),
         labelIds: validators.labelIds,
         customAttributes: z.record(z.any()).optional(),
+        // Predefined custom field values keyed by the field's technical key.
+        // Get available fields with list_contact_fields() before populating.
+        fieldValues: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     });
     const data = validateArgs(schema, args);
     const response = await client.post('/contacts', data);
@@ -92,6 +119,8 @@ export async function updateContact(client, args) {
         clientStatus: validators.contactStatus,
         labelIds: validators.labelIds,
         customAttributes: z.record(z.any()).optional(),
+        // Predefined custom field values to update. Send "" or null to clear an existing value.
+        fieldValues: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     });
     const { contactId, ...updateData } = validateArgs(schema, args);
     const response = await client.put(`/contacts/${contactId}`, updateData);
@@ -203,6 +232,13 @@ export const contactTools = [
                     type: 'object',
                     description: 'Custom attributes as key-value pairs (e.g. {"esposa": "Juana", "CEO": "Pedro García", "instagram": "@empresa"})',
                 },
+                fieldValues: {
+                    type: 'object',
+                    additionalProperties: { type: ['string', 'number', 'boolean', 'null'] },
+                    description: 'Predefined custom field values for this contact, keyed by the field\'s technical key (e.g. {"origen_lead":"Referido","cumpleanos":"1990-05-12"}). ' +
+                        'Call list_contact_fields() first to know which keys are available and their types. ' +
+                        'Required fields will block creation if omitted.',
+                },
             },
             required: ['name'],
         },
@@ -243,6 +279,12 @@ export const contactTools = [
                     type: 'object',
                     description: 'Custom attributes as key-value pairs (e.g. {"esposa": "Juana", "CEO": "Pedro García", "instagram": "@empresa"})',
                 },
+                fieldValues: {
+                    type: 'object',
+                    additionalProperties: { type: ['string', 'number', 'boolean', 'null'] },
+                    description: 'Predefined custom field values to update, keyed by the field\'s technical key. Send "" or null to clear an existing value. ' +
+                        'Only the keys you include are touched — others are left as-is.',
+                },
             },
             required: ['contactId'],
         },
@@ -261,6 +303,17 @@ export const contactTools = [
             required: ['query'],
         },
     },
+    {
+        name: 'list_contact_fields',
+        description: 'List the custom field definitions configured for contacts at the organization level (read-only). ' +
+            'Use this BEFORE create_contact/update_contact to know which keys are available, their types ' +
+            '(text/textarea/number/currency/select/date/boolean) and which are required. ' +
+            'The returned `key` is what you use in the `fieldValues` parameter.',
+        inputSchema: {
+            type: 'object',
+            properties: {},
+        },
+    },
 ];
 /**
  * Handle contact tool calls
@@ -275,6 +328,8 @@ export async function handleContactTool(toolName, args, client) {
             return await createContact(client, args);
         case 'update_contact':
             return await updateContact(client, args);
+        case 'list_contact_fields':
+            return await listContactFields(client);
         case 'search_contacts':
             return await searchContacts(client, args);
         default:

@@ -5,6 +5,22 @@
  * while maintaining necessary information for AI agents.
  */
 /**
+ * Compact a deal/contact `fieldValues` array (from Prisma include) into a flat
+ * `{ [key]: value }` map keyed by the field's technical key. Returns null when empty.
+ */
+export function compactFieldValues(fieldValues) {
+    if (!Array.isArray(fieldValues) || fieldValues.length === 0)
+        return null;
+    const out = {};
+    for (const fv of fieldValues) {
+        const key = fv?.field?.key;
+        if (!key)
+            continue;
+        out[key] = fv.value ?? null;
+    }
+    return Object.keys(out).length === 0 ? null : out;
+}
+/**
  * Summarize a deal object for list views
  * Removes nested objects and keeps only essential fields
  */
@@ -30,6 +46,8 @@ export function summarizeDeal(deal) {
         // Dates
         createdAt: deal.createdAt,
         expectedCloseAt: deal.expectedCloseAt,
+        // Custom field values (compact key→value map). Null if no values.
+        customFields: compactFieldValues(deal.fieldValues),
     };
 }
 /**
@@ -80,6 +98,16 @@ export function summarizeDealForDetails(deal) {
         activities: deal.activities || [],
         notes: deal.notes || [],
         documents: deal.documents || [],
+        // Custom fields with full schema info so the agent knows the type/required of each
+        customFields: Array.isArray(deal.fieldValues)
+            ? deal.fieldValues.map((fv) => ({
+                key: fv.field?.key,
+                name: fv.field?.name,
+                type: fv.field?.type,
+                required: fv.field?.required ?? false,
+                value: fv.value,
+            }))
+            : [],
     };
 }
 /**
@@ -97,6 +125,37 @@ export function summarizeContact(contact) {
         labelCount: contact.labels?.length || 0,
         // Simplified sync info
         syncStatus: contact.syncStatus,
+        // Custom field values (compact key→value map). Null if no values.
+        customFields: compactFieldValues(contact.fieldValues),
+    };
+}
+/**
+ * Detail variant for contacts: includes full schema info per field
+ */
+export function summarizeContactForDetails(contact) {
+    return {
+        ...summarizeContact(contact),
+        additionalInfo: contact.additionalInfo,
+        avatarUrl: contact.avatarUrl,
+        identifier: contact.identifier,
+        createdAt: contact.createdAt,
+        deals: contact.deals?.map((d) => ({
+            id: d.id,
+            title: d.title,
+            stageName: d.stage?.name,
+            pipelineName: d.pipeline?.name,
+            pipelineId: d.pipeline?.id,
+            value: d.value,
+        })) || [],
+        customFields: Array.isArray(contact.fieldValues)
+            ? contact.fieldValues.map((fv) => ({
+                key: fv.field?.key,
+                name: fv.field?.name,
+                type: fv.field?.type,
+                required: fv.field?.required ?? false,
+                value: fv.value,
+            }))
+            : [],
     };
 }
 /**

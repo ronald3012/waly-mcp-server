@@ -5,6 +5,11 @@
  * while maintaining necessary information for AI agents.
  */
 /**
+ * Compact a deal/contact `fieldValues` array (from Prisma include) into a flat
+ * `{ [key]: value }` map keyed by the field's technical key. Returns null when empty.
+ */
+export declare function compactFieldValues(fieldValues: any): Record<string, string | null> | null;
+/**
  * Summarize a deal object for list views
  * Removes nested objects and keeps only essential fields
  */
@@ -18,6 +23,10 @@ export declare function summarizeDealForDetails(deal: any): any;
  * Summarize a contact object for list views
  */
 export declare function summarizeContact(contact: any): any;
+/**
+ * Detail variant for contacts: includes full schema info per field
+ */
+export declare function summarizeContactForDetails(contact: any): any;
 /**
  * Summarize a stage object with deal statistics
  */

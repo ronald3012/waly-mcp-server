@@ -14,6 +14,14 @@ export declare function listContacts(client: CRMApiClient, args?: unknown): Prom
  */
 export declare function getContactDetails(client: CRMApiClient, args: unknown): Promise<any>;
 /**
+ * List the custom field definitions configured for contacts at the organization level (read-only).
+ */
+export declare function listContactFields(client: CRMApiClient): Promise<{
+    success: boolean;
+    fields: any;
+    note: string;
+}>;
+/**
  * Create a new contact
  */
 export declare function createContact(client: CRMApiClient, args: unknown): Promise<any>;
@@ -51,6 +59,7 @@ export declare const contactTools: ({
             clientStatus?: undefined;
             labelIds?: undefined;
             customAttributes?: undefined;
+            fieldValues?: undefined;
             query?: undefined;
         };
         required?: undefined;
@@ -73,6 +82,7 @@ export declare const contactTools: ({
             clientStatus?: undefined;
             labelIds?: undefined;
             customAttributes?: undefined;
+            fieldValues?: undefined;
             query?: undefined;
         };
         required: string[];
@@ -110,6 +120,13 @@ export declare const contactTools: ({
             };
             customAttributes: {
                 type: string;
+                description: string;
+            };
+            fieldValues: {
+                type: string;
+                additionalProperties: {
+                    type: string[];
+                };
                 description: string;
             };
             search?: undefined;
@@ -158,6 +175,13 @@ export declare const contactTools: ({
                 type: string;
                 description: string;
             };
+            fieldValues: {
+                type: string;
+                additionalProperties: {
+                    type: string[];
+                };
+                description: string;
+            };
             search?: undefined;
             syncStatus?: undefined;
             query?: undefined;
@@ -183,8 +207,29 @@ export declare const contactTools: ({
             clientStatus?: undefined;
             labelIds?: undefined;
             customAttributes?: undefined;
+            fieldValues?: undefined;
         };
         required: string[];
+    };
+} | {
+    name: string;
+    description: string;
+    inputSchema: {
+        type: string;
+        properties: {
+            search?: undefined;
+            syncStatus?: undefined;
+            contactId?: undefined;
+            name?: undefined;
+            email?: undefined;
+            phoneNumber?: undefined;
+            clientStatus?: undefined;
+            labelIds?: undefined;
+            customAttributes?: undefined;
+            fieldValues?: undefined;
+            query?: undefined;
+        };
+        required?: undefined;
     };
 })[];
 /**
