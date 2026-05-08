@@ -14,13 +14,82 @@ export declare function listDeals(client: CRMApiClient, args?: unknown): Promise
  */
 export declare function getDealDetails(client: CRMApiClient, args: unknown): Promise<any>;
 /**
- * Create a new deal
+ * Create a new deal.
+ *
+ * Accepts a flat `data` object: pass any field (native or pipeline-scoped custom)
+ * as a top-level key. The MCP fetches the pipeline's field schema and routes
+ * each key to the right place. `pipelineId` and `stageId` are required at the
+ * native level so we know which schema to load.
+ *
+ * Note: deals don't have an `additionalInfo` bucket like contacts. Any key that
+ * isn't a native deal field nor a defined custom field for the pipeline is
+ * surfaced as an error (the API would silently ignore it otherwise).
  */
-export declare function createDeal(client: CRMApiClient, args: unknown): Promise<any>;
+export declare function createDeal(client: CRMApiClient, args: unknown): Promise<{
+    success: boolean;
+    error: string;
+    payload?: undefined;
+    deal?: undefined;
+    message?: undefined;
+    routedSummary?: undefined;
+    next_steps?: undefined;
+} | {
+    success: boolean;
+    error: string;
+    payload: Record<string, any>;
+    deal?: undefined;
+    message?: undefined;
+    routedSummary?: undefined;
+    next_steps?: undefined;
+} | {
+    success: boolean;
+    deal: any;
+    message: string;
+    routedSummary: {
+        native: string[];
+        fieldValues: string[];
+        additionalInfo: string[];
+    };
+    next_steps: string[];
+    error?: undefined;
+    payload?: undefined;
+}>;
 /**
- * Update an existing deal
+ * Update an existing deal.
+ *
+ * Accepts a flat `data` object — same routing rules as create_deal. If the deal
+ * lives in a pipeline with custom fields, you can include any of those keys
+ * directly in `data`; the MCP routes them to `fieldValues`.
  */
-export declare function updateDeal(client: CRMApiClient, args: unknown): Promise<any>;
+export declare function updateDeal(client: CRMApiClient, args: unknown): Promise<{
+    success: boolean;
+    error: string;
+    payload?: undefined;
+    deal?: undefined;
+    message?: undefined;
+    routedSummary?: undefined;
+    next_steps?: undefined;
+} | {
+    success: boolean;
+    error: string;
+    payload: Record<string, any>;
+    deal?: undefined;
+    message?: undefined;
+    routedSummary?: undefined;
+    next_steps?: undefined;
+} | {
+    success: boolean;
+    deal: any;
+    message: string;
+    routedSummary: {
+        native: string[];
+        fieldValues: string[];
+        additionalInfo: string[];
+    };
+    next_steps: string[];
+    error?: undefined;
+    payload?: undefined;
+}>;
 /**
  * Move a deal to a different stage
  */
@@ -67,24 +136,13 @@ export declare const dealTools: ({
             priority: {
                 type: string;
                 description: string;
-                enum?: undefined;
-                default?: undefined;
             };
             search: {
                 type: string;
                 description: string;
             };
             dealId?: undefined;
-            title?: undefined;
-            description?: undefined;
-            value?: undefined;
-            currency?: undefined;
-            contactId?: undefined;
-            labelIds?: undefined;
-            expectedCloseAt?: undefined;
-            fieldValues?: undefined;
-            status?: undefined;
-            closedAt?: undefined;
+            data?: undefined;
         };
         required: string[];
     };
@@ -104,16 +162,7 @@ export declare const dealTools: ({
             assignedToId?: undefined;
             priority?: undefined;
             search?: undefined;
-            title?: undefined;
-            description?: undefined;
-            value?: undefined;
-            currency?: undefined;
-            contactId?: undefined;
-            labelIds?: undefined;
-            expectedCloseAt?: undefined;
-            fieldValues?: undefined;
-            status?: undefined;
-            closedAt?: undefined;
+            data?: undefined;
         };
         required: string[];
     };
@@ -123,209 +172,65 @@ export declare const dealTools: ({
     inputSchema: {
         type: string;
         properties: {
-            title: {
+            data: {
                 type: string;
                 description: string;
-            };
-            description: {
-                type: string;
-                description: string;
-            };
-            value: {
-                type: string;
-                description: string;
-                default: number;
-            };
-            currency: {
-                type: string;
-                description: string;
-                default: string;
-            };
-            priority: {
-                type: string;
-                enum: string[];
-                description: string;
-                default: string;
-            };
-            pipelineId: {
-                type: string;
-                description: string;
-            };
-            stageId: {
-                type: string;
-                description: string;
-            };
-            contactId: {
-                type: string;
-                description: string;
-            };
-            assignedToId: {
-                type: string;
-                description: string;
-            };
-            labelIds: {
-                type: string;
-                items: {
-                    type: string;
-                };
-                description: string;
-            };
-            expectedCloseAt: {
-                type: string;
-                description: string;
-            };
-            fieldValues: {
-                type: string;
-                additionalProperties: {
-                    type: string[];
-                };
-                description: string;
-            };
-            labelId?: undefined;
-            search?: undefined;
-            dealId?: undefined;
-            status?: undefined;
-            closedAt?: undefined;
-        };
-        required: string[];
-    };
-} | {
-    name: string;
-    description: string;
-    inputSchema: {
-        type: string;
-        properties: {
-            dealId: {
-                type: string;
-                description: string;
-            };
-            title: {
-                type: string;
-                description: string;
-            };
-            description: {
-                type: string;
-                description: string;
-            };
-            value: {
-                type: string;
-                description: string;
-                default?: undefined;
-            };
-            currency: {
-                type: string;
-                description: string;
-                default?: undefined;
-            };
-            priority: {
-                type: string;
-                enum: string[];
-                description: string;
-                default?: undefined;
-            };
-            status: {
-                type: string;
-                enum: string[];
-                description: string;
-            };
-            stageId: {
-                type: string;
-                description: string;
-            };
-            contactId: {
-                type: string;
-                description: string;
-            };
-            assignedToId: {
-                type: string;
-                description: string;
-            };
-            labelIds: {
-                type: string;
-                items: {
-                    type: string;
-                };
-                description: string;
-            };
-            expectedCloseAt: {
-                type: string;
-                description: string;
-            };
-            closedAt: {
-                type: string;
-                description: string;
-            };
-            fieldValues: {
-                type: string;
-                additionalProperties: {
-                    type: string[];
-                };
-                description: string;
+                additionalProperties: boolean;
             };
             pipelineId?: undefined;
-            labelId?: undefined;
-            search?: undefined;
-        };
-        required: string[];
-    };
-} | {
-    name: string;
-    description: string;
-    inputSchema: {
-        type: string;
-        properties: {
-            dealId: {
-                type: string;
-                description: string;
-            };
-            stageId: {
-                type: string;
-                description: string;
-            };
-            pipelineId?: undefined;
-            labelId?: undefined;
-            assignedToId?: undefined;
-            priority?: undefined;
-            search?: undefined;
-            title?: undefined;
-            description?: undefined;
-            value?: undefined;
-            currency?: undefined;
-            contactId?: undefined;
-            labelIds?: undefined;
-            expectedCloseAt?: undefined;
-            fieldValues?: undefined;
-            status?: undefined;
-            closedAt?: undefined;
-        };
-        required: string[];
-    };
-} | {
-    name: string;
-    description: string;
-    inputSchema: {
-        type: string;
-        properties: {
-            pipelineId: {
-                type: string;
-                description: string;
-            };
             stageId?: undefined;
             labelId?: undefined;
             assignedToId?: undefined;
             priority?: undefined;
             search?: undefined;
             dealId?: undefined;
-            title?: undefined;
-            description?: undefined;
-            value?: undefined;
-            currency?: undefined;
-            contactId?: undefined;
-            labelIds?: undefined;
-            expectedCloseAt?: undefined;
-            fieldValues?: undefined;
-            status?: undefined;
-            closedAt?: undefined;
+        };
+        required: string[];
+    };
+} | {
+    name: string;
+    description: string;
+    inputSchema: {
+        type: string;
+        properties: {
+            dealId: {
+                type: string;
+                description: string;
+            };
+            data: {
+                type: string;
+                description: string;
+                additionalProperties: boolean;
+            };
+            pipelineId?: undefined;
+            stageId?: undefined;
+            labelId?: undefined;
+            assignedToId?: undefined;
+            priority?: undefined;
+            search?: undefined;
+        };
+        required: string[];
+    };
+} | {
+    name: string;
+    description: string;
+    inputSchema: {
+        type: string;
+        properties: {
+            dealId: {
+                type: string;
+                description: string;
+            };
+            stageId: {
+                type: string;
+                description: string;
+            };
+            pipelineId?: undefined;
+            labelId?: undefined;
+            assignedToId?: undefined;
+            priority?: undefined;
+            search?: undefined;
+            data?: undefined;
         };
         required: string[];
     };

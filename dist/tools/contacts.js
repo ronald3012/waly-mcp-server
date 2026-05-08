@@ -6,6 +6,8 @@
 import { z } from 'zod';
 import { validators, validateArgs } from '../utils/validators.js';
 import { summarizeContact, summarizeContactForDetails, limitArray, addResponseNote } from '../utils/response-formatter.js';
+import { getContactFields } from '../utils/field-schema-cache.js';
+import { routeContactInput, buildRoutingErrorMessage } from '../utils/auto-router.js';
 /**
  * List contacts with optional filters
  * Returns summarized contacts to reduce token consumption
@@ -50,11 +52,16 @@ export async function getContactDetails(client, args) {
         contactId: validators.contactId,
     });
     const { contactId } = validateArgs(schema, args);
-    const response = await client.get(`/contacts/${contactId}`);
-    if (!response.success) {
-        throw new Error(`Failed to get contact details: ${response.error}`);
+    // Fetch contact and field definitions in parallel. Schema goes through the
+    // cache (5 min TTL) so we don't hit /contact-fields on every read.
+    const [contactRes, fieldDefinitions] = await Promise.all([
+        client.get(`/contacts/${contactId}`),
+        getContactFields(client),
+    ]);
+    if (!contactRes.success) {
+        throw new Error(`Failed to get contact details: ${contactRes.error}`);
     }
-    return summarizeContactForDetails(response.data);
+    return summarizeContactForDetails(contactRes.data, fieldDefinitions);
 }
 /**
  * List the custom field definitions configured for contacts at the organization level (read-only).
@@ -81,58 +88,92 @@ export async function listContactFields(client) {
     };
 }
 /**
- * Create a new contact
+ * Create a new contact.
+ *
+ * Accepts a single flat `data` object: pass any field (native or custom) as a
+ * top-level key. The MCP fetches the contact-field schema and routes each key
+ * automatically to the right place in the API payload:
+ *   - native fields (name, email, phoneNumber, clientStatus, labelIds) → top-level
+ *   - keys matching a defined custom field → fieldValues
+ *   - leftover keys → additionalInfo (free-form, ad-hoc)
+ *
+ * Required fields missing or values that don't match a select option are
+ * surfaced as a prescriptive error before hitting the API.
  */
 export async function createContact(client, args) {
     const schema = z.object({
-        name: validators.contactName,
-        email: validators.contactEmail,
-        phoneNumber: validators.contactPhone,
-        clientStatus: validators.contactStatus.default('prospect'),
-        labelIds: validators.labelIds,
-        customAttributes: z.record(z.any()).optional(),
-        // Predefined custom field values keyed by the field's technical key.
-        // Get available fields with list_contact_fields() before populating.
-        fieldValues: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+        data: z.record(z.any()),
     });
-    const data = validateArgs(schema, args);
-    const response = await client.post('/contacts', data);
-    if (!response.success) {
-        throw new Error(`Failed to create contact: ${response.error}`);
+    const { data } = validateArgs(schema, args);
+    if (!data.name || typeof data.name !== 'string' || !data.name.trim()) {
+        return {
+            success: false,
+            error: "Field 'name' is required and must be a non-empty string.",
+        };
     }
-    // Return summarized contact to reduce token usage
-    return addResponseNote({
+    const definitions = await getContactFields(client);
+    const routed = routeContactInput(data, definitions, { isCreate: true });
+    const errMsg = buildRoutingErrorMessage(routed);
+    if (errMsg) {
+        return { success: false, error: errMsg };
+    }
+    // clientStatus default
+    if (routed.native.clientStatus === undefined)
+        routed.native.clientStatus = 'prospect';
+    const payload = { ...routed.native };
+    if (Object.keys(routed.fieldValues).length > 0)
+        payload.fieldValues = routed.fieldValues;
+    if (Object.keys(routed.additionalInfo).length > 0)
+        payload.additionalInfo = routed.additionalInfo;
+    const response = await client.post('/contacts', payload);
+    if (!response.success) {
+        return { success: false, error: `CRM API rejected create_contact: ${response.error}`, payload };
+    }
+    return {
         success: true,
         contact: summarizeContact(response.data),
         message: `Contact "${data.name}" created successfully`,
-    }, 'Use get_contact_details(contactId) for complete contact information.');
+        routedSummary: routed.routedSummary,
+        next_steps: ['Call get_contact_details(contactId) to inspect the full record with merged schema.'],
+    };
 }
 /**
- * Update an existing contact
+ * Update an existing contact.
+ *
+ * Accepts a flat `data` object. Same routing rules as create_contact. Send
+ * `null` or empty string for any key to clear that value.
  */
 export async function updateContact(client, args) {
     const schema = z.object({
         contactId: validators.contactId,
-        name: validators.contactName.optional(),
-        email: validators.contactEmail,
-        phoneNumber: validators.contactPhone,
-        clientStatus: validators.contactStatus,
-        labelIds: validators.labelIds,
-        customAttributes: z.record(z.any()).optional(),
-        // Predefined custom field values to update. Send "" or null to clear an existing value.
-        fieldValues: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+        data: z.record(z.any()),
     });
-    const { contactId, ...updateData } = validateArgs(schema, args);
-    const response = await client.put(`/contacts/${contactId}`, updateData);
-    if (!response.success) {
-        throw new Error(`Failed to update contact: ${response.error}`);
+    const { contactId, data } = validateArgs(schema, args);
+    const definitions = await getContactFields(client);
+    const routed = routeContactInput(data, definitions, { isCreate: false });
+    const errMsg = buildRoutingErrorMessage(routed);
+    if (errMsg) {
+        return { success: false, error: errMsg };
     }
-    // Return summarized contact to reduce token usage
-    return addResponseNote({
+    const payload = { ...routed.native };
+    if (Object.keys(routed.fieldValues).length > 0)
+        payload.fieldValues = routed.fieldValues;
+    if (Object.keys(routed.additionalInfo).length > 0)
+        payload.additionalInfo = routed.additionalInfo;
+    if (Object.keys(payload).length === 0) {
+        return { success: false, error: 'No fields to update — `data` was empty.' };
+    }
+    const response = await client.put(`/contacts/${contactId}`, payload);
+    if (!response.success) {
+        return { success: false, error: `CRM API rejected update_contact: ${response.error}`, payload };
+    }
+    return {
         success: true,
         contact: summarizeContact(response.data),
-        message: `Contact updated successfully`,
-    }, 'Use get_contact_details(contactId) for complete contact information.');
+        message: 'Contact updated successfully',
+        routedSummary: routed.routedSummary,
+        next_steps: ['Call get_contact_details(contactId) to verify the updated state.'],
+    };
 }
 /**
  * Search contacts (advanced search)
@@ -187,7 +228,10 @@ export const contactTools = [
     },
     {
         name: 'get_contact_details',
-        description: 'Get detailed information about a specific contact including all associated deals and conversations.',
+        description: 'Get detailed information about a specific contact, including all associated deals and the full schema of custom fields. ' +
+            'The response\'s `customFields` lists EVERY custom field defined for contacts (filled or empty, value=null when not set), ' +
+            'and `missingRequiredFields` lists the required ones with empty values. ' +
+            'Use this to answer "what info is missing on contact X" — the schema is embedded in the response.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -201,117 +245,59 @@ export const contactTools = [
     },
     {
         name: 'create_contact',
-        description: 'Create a new contact/client in the CRM.',
+        description: 'Create a new contact in the CRM. Pass a single flat `data` object with any field — native (name, email, phoneNumber, clientStatus, labelIds) or custom (any key configured in the workspace, e.g. vehiculo, origen_lead, cumpleanos). ' +
+            'The MCP fetches the contact-field schema and routes each key automatically: native fields go to the top level, custom-field keys go to `fieldValues`, and leftover keys go to `additionalInfo` (free-form). ' +
+            'Required custom fields missing from `data` are surfaced as a clear error before hitting the API. ' +
+            'Example: {"data": {"name": "Acme SA", "email": "info@acme.do", "vehiculo": "Honda CRB 2016", "empresa": "RAR WASH"}}',
         inputSchema: {
             type: 'object',
             properties: {
-                name: {
-                    type: 'string',
-                    description: 'Full name of the contact',
-                },
-                email: {
-                    type: 'string',
-                    description: 'Email address',
-                },
-                phoneNumber: {
-                    type: 'string',
-                    description: 'Phone number',
-                },
-                clientStatus: {
-                    type: 'string',
-                    enum: ['prospect', 'client', 'inactive'],
-                    description: 'Client status',
-                    default: 'prospect',
-                },
-                labelIds: {
-                    type: 'array',
-                    items: { type: 'string' },
-                    description: 'Array of label IDs to attach',
-                },
-                customAttributes: {
+                data: {
                     type: 'object',
-                    description: 'Custom attributes as key-value pairs (e.g. {"esposa": "Juana", "CEO": "Pedro García", "instagram": "@empresa"})',
-                },
-                fieldValues: {
-                    type: 'object',
-                    additionalProperties: { type: ['string', 'number', 'boolean', 'null'] },
-                    description: 'Predefined custom field values for this contact, keyed by the field\'s technical key (e.g. {"origen_lead":"Referido","cumpleanos":"1990-05-12"}). ' +
-                        'Call list_contact_fields() first to know which keys are available and their types. ' +
-                        'Required fields will block creation if omitted.',
+                    description: 'Flat object with all fields you want to set. Mix native and custom keys freely. ' +
+                        'Native: name (required), email, phoneNumber, clientStatus (prospect|client|inactive, default prospect), labelIds. ' +
+                        'Custom keys: any field configured in the workspace — call get_contact_details on an existing contact or check missingRequiredFields in errors to see what\'s available.',
+                    additionalProperties: true,
                 },
             },
-            required: ['name'],
+            required: ['data'],
         },
     },
     {
         name: 'update_contact',
-        description: 'Update an existing contact\'s information.',
+        description: 'Update an existing contact. Pass a flat `data` object — only include the keys you want to change. ' +
+            'Same routing as create_contact: native keys go to the top level, defined custom-field keys go to `fieldValues`, leftover keys go to `additionalInfo`. ' +
+            'Send "" or null on a key to clear that value. Keys you don\'t include are left untouched. ' +
+            'Example: {"contactId": "abc123", "data": {"vehiculo": "Honda CRB 2016", "empresa": "RAR WASH", "clientStatus": "client"}}',
         inputSchema: {
             type: 'object',
             properties: {
                 contactId: {
                     type: 'string',
-                    description: 'The ID of the contact to update',
+                    description: 'The ID of the contact to update.',
                 },
-                name: {
-                    type: 'string',
-                    description: 'New name',
-                },
-                email: {
-                    type: 'string',
-                    description: 'New email',
-                },
-                phoneNumber: {
-                    type: 'string',
-                    description: 'New phone number',
-                },
-                clientStatus: {
-                    type: 'string',
-                    enum: ['prospect', 'client', 'inactive'],
-                    description: 'New client status',
-                },
-                labelIds: {
-                    type: 'array',
-                    items: { type: 'string' },
-                    description: 'Update labels',
-                },
-                customAttributes: {
+                data: {
                     type: 'object',
-                    description: 'Custom attributes as key-value pairs (e.g. {"esposa": "Juana", "CEO": "Pedro García", "instagram": "@empresa"})',
-                },
-                fieldValues: {
-                    type: 'object',
-                    additionalProperties: { type: ['string', 'number', 'boolean', 'null'] },
-                    description: 'Predefined custom field values to update, keyed by the field\'s technical key. Send "" or null to clear an existing value. ' +
-                        'Only the keys you include are touched — others are left as-is.',
+                    description: 'Flat object with the fields to change. Mix native and custom keys freely; the MCP routes each one to the right place automatically.',
+                    additionalProperties: true,
                 },
             },
-            required: ['contactId'],
+            required: ['contactId', 'data'],
         },
     },
     {
         name: 'search_contacts',
-        description: 'Search for contacts by name, email, or phone number.',
+        description: '(CRM) Search contacts in the Waly CRM by name, email, or phone number. ' +
+            'NOTE: this is the CRM search. AIDA also has a native local-only contact book — that\'s a different tool. When you need CRM data (deals, custom fields, full company info), always use this one.',
         inputSchema: {
             type: 'object',
             properties: {
                 query: {
                     type: 'string',
-                    description: 'Search query string',
+                    description: 'Search query string (matches name, email, or phone)',
                 },
             },
             required: ['query'],
-        },
-    },
-    {
-        name: 'list_contact_fields',
-        description: 'List the custom field definitions configured for contacts at the organization level (read-only). ' +
-            'Use this BEFORE create_contact/update_contact to know which keys are available, their types ' +
-            '(text/textarea/number/currency/select/date/boolean) and which are required. ' +
-            'The returned `key` is what you use in the `fieldValues` parameter.',
-        inputSchema: {
-            type: 'object',
-            properties: {},
         },
     },
 ];

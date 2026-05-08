@@ -22,13 +22,82 @@ export declare function listContactFields(client: CRMApiClient): Promise<{
     note: string;
 }>;
 /**
- * Create a new contact
+ * Create a new contact.
+ *
+ * Accepts a single flat `data` object: pass any field (native or custom) as a
+ * top-level key. The MCP fetches the contact-field schema and routes each key
+ * automatically to the right place in the API payload:
+ *   - native fields (name, email, phoneNumber, clientStatus, labelIds) → top-level
+ *   - keys matching a defined custom field → fieldValues
+ *   - leftover keys → additionalInfo (free-form, ad-hoc)
+ *
+ * Required fields missing or values that don't match a select option are
+ * surfaced as a prescriptive error before hitting the API.
  */
-export declare function createContact(client: CRMApiClient, args: unknown): Promise<any>;
+export declare function createContact(client: CRMApiClient, args: unknown): Promise<{
+    success: boolean;
+    error: string;
+    payload?: undefined;
+    contact?: undefined;
+    message?: undefined;
+    routedSummary?: undefined;
+    next_steps?: undefined;
+} | {
+    success: boolean;
+    error: string;
+    payload: Record<string, any>;
+    contact?: undefined;
+    message?: undefined;
+    routedSummary?: undefined;
+    next_steps?: undefined;
+} | {
+    success: boolean;
+    contact: any;
+    message: string;
+    routedSummary: {
+        native: string[];
+        fieldValues: string[];
+        additionalInfo: string[];
+    };
+    next_steps: string[];
+    error?: undefined;
+    payload?: undefined;
+}>;
 /**
- * Update an existing contact
+ * Update an existing contact.
+ *
+ * Accepts a flat `data` object. Same routing rules as create_contact. Send
+ * `null` or empty string for any key to clear that value.
  */
-export declare function updateContact(client: CRMApiClient, args: unknown): Promise<any>;
+export declare function updateContact(client: CRMApiClient, args: unknown): Promise<{
+    success: boolean;
+    error: string;
+    payload?: undefined;
+    contact?: undefined;
+    message?: undefined;
+    routedSummary?: undefined;
+    next_steps?: undefined;
+} | {
+    success: boolean;
+    error: string;
+    payload: Record<string, any>;
+    contact?: undefined;
+    message?: undefined;
+    routedSummary?: undefined;
+    next_steps?: undefined;
+} | {
+    success: boolean;
+    contact: any;
+    message: string;
+    routedSummary: {
+        native: string[];
+        fieldValues: string[];
+        additionalInfo: string[];
+    };
+    next_steps: string[];
+    error?: undefined;
+    payload?: undefined;
+}>;
 /**
  * Search contacts (advanced search)
  * Returns summarized contacts to reduce token consumption
@@ -53,13 +122,7 @@ export declare const contactTools: ({
                 description: string;
             };
             contactId?: undefined;
-            name?: undefined;
-            email?: undefined;
-            phoneNumber?: undefined;
-            clientStatus?: undefined;
-            labelIds?: undefined;
-            customAttributes?: undefined;
-            fieldValues?: undefined;
+            data?: undefined;
             query?: undefined;
         };
         required?: undefined;
@@ -76,13 +139,7 @@ export declare const contactTools: ({
             };
             search?: undefined;
             syncStatus?: undefined;
-            name?: undefined;
-            email?: undefined;
-            phoneNumber?: undefined;
-            clientStatus?: undefined;
-            labelIds?: undefined;
-            customAttributes?: undefined;
-            fieldValues?: undefined;
+            data?: undefined;
             query?: undefined;
         };
         required: string[];
@@ -93,41 +150,10 @@ export declare const contactTools: ({
     inputSchema: {
         type: string;
         properties: {
-            name: {
+            data: {
                 type: string;
                 description: string;
-            };
-            email: {
-                type: string;
-                description: string;
-            };
-            phoneNumber: {
-                type: string;
-                description: string;
-            };
-            clientStatus: {
-                type: string;
-                enum: string[];
-                description: string;
-                default: string;
-            };
-            labelIds: {
-                type: string;
-                items: {
-                    type: string;
-                };
-                description: string;
-            };
-            customAttributes: {
-                type: string;
-                description: string;
-            };
-            fieldValues: {
-                type: string;
-                additionalProperties: {
-                    type: string[];
-                };
-                description: string;
+                additionalProperties: boolean;
             };
             search?: undefined;
             syncStatus?: undefined;
@@ -146,41 +172,10 @@ export declare const contactTools: ({
                 type: string;
                 description: string;
             };
-            name: {
+            data: {
                 type: string;
                 description: string;
-            };
-            email: {
-                type: string;
-                description: string;
-            };
-            phoneNumber: {
-                type: string;
-                description: string;
-            };
-            clientStatus: {
-                type: string;
-                enum: string[];
-                description: string;
-                default?: undefined;
-            };
-            labelIds: {
-                type: string;
-                items: {
-                    type: string;
-                };
-                description: string;
-            };
-            customAttributes: {
-                type: string;
-                description: string;
-            };
-            fieldValues: {
-                type: string;
-                additionalProperties: {
-                    type: string[];
-                };
-                description: string;
+                additionalProperties: boolean;
             };
             search?: undefined;
             syncStatus?: undefined;
@@ -201,35 +196,9 @@ export declare const contactTools: ({
             search?: undefined;
             syncStatus?: undefined;
             contactId?: undefined;
-            name?: undefined;
-            email?: undefined;
-            phoneNumber?: undefined;
-            clientStatus?: undefined;
-            labelIds?: undefined;
-            customAttributes?: undefined;
-            fieldValues?: undefined;
+            data?: undefined;
         };
         required: string[];
-    };
-} | {
-    name: string;
-    description: string;
-    inputSchema: {
-        type: string;
-        properties: {
-            search?: undefined;
-            syncStatus?: undefined;
-            contactId?: undefined;
-            name?: undefined;
-            email?: undefined;
-            phoneNumber?: undefined;
-            clientStatus?: undefined;
-            labelIds?: undefined;
-            customAttributes?: undefined;
-            fieldValues?: undefined;
-            query?: undefined;
-        };
-        required?: undefined;
     };
 })[];
 /**

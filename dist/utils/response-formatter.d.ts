@@ -10,23 +10,48 @@
  */
 export declare function compactFieldValues(fieldValues: any): Record<string, string | null> | null;
 /**
+ * Merge a record's `fieldValues` (the values stored on this contact/deal) with the
+ * field definitions configured at the workspace/pipeline level.
+ *
+ * Returns:
+ *   - `customFields`: every defined field with `{key, name, type, required, options, value}`,
+ *     where `value` is null if the record doesn't have it filled. Plus any orphan values
+ *     on the record that no longer match a definition (`legacy: true`).
+ *   - `missingRequiredFields`: a quick list of required fields with empty/null value, so the
+ *     agent can answer "what's missing?" without re-iterating the full list.
+ */
+export declare function mergeFieldsWithDefinitions(fieldValues: any, definitions: any[]): {
+    customFields: any[];
+    missingRequiredFields: any[];
+};
+/**
  * Summarize a deal object for list views
  * Removes nested objects and keeps only essential fields
  */
 export declare function summarizeDeal(deal: any): any;
 /**
  * Summarize a deal object for detail views
- * Keeps more information than list view but simplifies nested objects
+ * Keeps more information than list view but simplifies nested objects.
+ *
+ * When `fieldDefinitions` is supplied, `customFields` lists every defined field for
+ * the deal's pipeline (value = null for unfilled), and `missingRequiredFields` lists
+ * required fields that are empty.
  */
-export declare function summarizeDealForDetails(deal: any): any;
+export declare function summarizeDealForDetails(deal: any, fieldDefinitions?: any[]): any;
 /**
  * Summarize a contact object for list views
  */
 export declare function summarizeContact(contact: any): any;
 /**
- * Detail variant for contacts: includes full schema info per field
+ * Detail variant for contacts: includes full schema info per field.
+ *
+ * When `fieldDefinitions` is supplied, `customFields` lists EVERY defined field
+ * (with value = null for those the contact hasn't filled), and `missingRequiredFields`
+ * surfaces required fields that are empty so the agent can answer "what's missing?"
+ * without inferring. Without definitions, falls back to listing only the fields
+ * the contact already has values for.
  */
-export declare function summarizeContactForDetails(contact: any): any;
+export declare function summarizeContactForDetails(contact: any, fieldDefinitions?: any[]): any;
 /**
  * Summarize a stage object with deal statistics
  */

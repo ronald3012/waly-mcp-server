@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { CRMApiClient } from '../utils/api-client.js';
 import { validators, validateArgs } from '../utils/validators.js';
 import { summarizeDeal, summarizeDealForDetails, limitArray, addResponseNote } from '../utils/response-formatter.js';
+import { getPipelineFields } from '../utils/field-schema-cache.js';
+import { routeDealInput, buildRoutingErrorMessage } from '../utils/auto-router.js';
 
 /**
  * List deals with optional filters
@@ -72,100 +74,133 @@ export async function getDealDetails(client: CRMApiClient, args: unknown) {
 
   const { dealId } = validateArgs(schema, args);
 
-  const response = await client.get(`/deals/${dealId}`);
-
-  if (!response.success) {
-    throw new Error(`Failed to get deal details: ${response.error}`);
+  const dealRes = await client.get(`/deals/${dealId}`);
+  if (!dealRes.success) {
+    throw new Error(`Failed to get deal details: ${dealRes.error}`);
   }
 
-  // Summarize deal to reduce token usage while keeping essential details
-  return summarizeDealForDetails(response.data);
+  // Pipeline-scoped custom fields: fetch the schema for this deal's pipeline so the
+  // response can list every defined field (filled or empty) plus missingRequiredFields.
+  // Falls back to the legacy "only filled fields" view if pipelineId or the call is missing.
+  const pipelineId = dealRes.data?.pipeline?.id || dealRes.data?.pipelineId;
+  // Schema goes through the cache (5 min TTL) so reads stay cheap.
+  const fieldDefinitions = pipelineId ? await getPipelineFields(client, pipelineId) : undefined;
+
+  return summarizeDealForDetails(dealRes.data, fieldDefinitions);
 }
 
 /**
- * Create a new deal
+ * Create a new deal.
+ *
+ * Accepts a flat `data` object: pass any field (native or pipeline-scoped custom)
+ * as a top-level key. The MCP fetches the pipeline's field schema and routes
+ * each key to the right place. `pipelineId` and `stageId` are required at the
+ * native level so we know which schema to load.
+ *
+ * Note: deals don't have an `additionalInfo` bucket like contacts. Any key that
+ * isn't a native deal field nor a defined custom field for the pipeline is
+ * surfaced as an error (the API would silently ignore it otherwise).
  */
 export async function createDeal(client: CRMApiClient, args: unknown) {
   const schema = z.object({
-    title: validators.dealTitle,
-    description: z.string().optional(),
-    value: validators.dealValue.default(0),
-    currency: validators.dealCurrency.default('USD'),
-    priority: validators.dealPriority.default('medium'),
-    pipelineId: validators.pipelineId,
-    stageId: validators.stageId,
-    contactId: validators.contactId.optional(),
-    assignedToId: validators.assignedToId,
-    labelIds: validators.labelIds,
-    expectedCloseAt: validators.dateString,
-    // Custom field values keyed by the field's technical key.
-    // Get available fields with list_pipeline_fields(pipelineId) before populating.
-    fieldValues: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+    data: z.record(z.any()),
   });
+  const { data } = validateArgs(schema, args);
 
-  const data = validateArgs(schema, args);
-
-  const response = await client.post('/deals', data);
-
-  if (!response.success) {
-    // Check for subscription limit error
-    if (response.status === 402) {
-      throw new Error(`Deal limit reached: ${response.error}`);
-    }
-    throw new Error(`Failed to create deal: ${response.error}`);
+  const pipelineId = data.pipelineId;
+  if (!pipelineId || typeof pipelineId !== 'string') {
+    return { success: false, error: "Field 'pipelineId' is required to know which pipeline schema to use." };
+  }
+  if (!data.stageId || typeof data.stageId !== 'string') {
+    return { success: false, error: "Field 'stageId' is required (the initial stage of the deal)." };
+  }
+  if (!data.title || typeof data.title !== 'string' || !data.title.trim()) {
+    return { success: false, error: "Field 'title' is required and must be a non-empty string." };
   }
 
-  // Return summarized deal to reduce token usage
-  return addResponseNote(
-    {
-      success: true,
-      deal: summarizeDeal(response.data),
-      message: `Deal "${data.title}" created successfully`,
-    },
-    'Use get_deal_details(dealId) for complete deal information.'
-  );
+  const definitions = await getPipelineFields(client, pipelineId);
+  const routed = routeDealInput(data, definitions, { isCreate: true });
+
+  const errMsg = buildRoutingErrorMessage(routed);
+  if (errMsg) {
+    return { success: false, error: errMsg };
+  }
+
+  const payload: Record<string, any> = { ...routed.native };
+  if (routed.native.value === undefined) payload.value = 0;
+  if (routed.native.currency === undefined) payload.currency = 'USD';
+  if (routed.native.priority === undefined) payload.priority = 'medium';
+  if (Object.keys(routed.fieldValues).length > 0) payload.fieldValues = routed.fieldValues;
+
+  const response = await client.post('/deals', payload);
+  if (!response.success) {
+    if ((response as any).status === 402) {
+      return { success: false, error: `Deal limit reached: ${response.error}` };
+    }
+    return { success: false, error: `CRM API rejected create_deal: ${response.error}`, payload };
+  }
+
+  return {
+    success: true,
+    deal: summarizeDeal(response.data),
+    message: `Deal "${data.title}" created successfully`,
+    routedSummary: routed.routedSummary,
+    next_steps: ['Call get_deal_details(dealId) to inspect the full record with merged schema.'],
+  };
 }
 
 /**
- * Update an existing deal
+ * Update an existing deal.
+ *
+ * Accepts a flat `data` object — same routing rules as create_deal. If the deal
+ * lives in a pipeline with custom fields, you can include any of those keys
+ * directly in `data`; the MCP routes them to `fieldValues`.
  */
 export async function updateDeal(client: CRMApiClient, args: unknown) {
   const schema = z.object({
     dealId: validators.dealId,
-    title: validators.dealTitle.optional(),
-    description: z.string().optional(),
-    value: validators.dealValue,
-    currency: validators.dealCurrency,
-    priority: validators.dealPriority,
-    status: validators.dealStatus,
-    stageId: validators.stageId.optional(),
-    contactId: validators.contactId.optional(),
-    assignedToId: validators.assignedToId,
-    labelIds: validators.labelIds,
-    expectedCloseAt: validators.dateString,
-    closedAt: validators.dateString,
-    // Custom field values keyed by the field's technical key.
-    // Send empty string or null to clear an existing value.
-    fieldValues: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+    data: z.record(z.any()),
   });
+  const { dealId, data } = validateArgs(schema, args);
 
-  const { dealId, ...updateData } = validateArgs(schema, args);
-
-  const response = await client.put(`/deals/${dealId}`, updateData);
-
-  if (!response.success) {
-    throw new Error(`Failed to update deal: ${response.error}`);
+  // Resolve the deal's pipeline so we know which schema to use.
+  // We look it up cheaply via the deals endpoint — only fetching to learn the pipelineId.
+  let pipelineId: string | undefined = typeof data.pipelineId === 'string' ? data.pipelineId : undefined;
+  if (!pipelineId) {
+    const dealRes = await client.get(`/deals/${dealId}`);
+    if (!dealRes.success) {
+      return { success: false, error: `Deal not found or unreadable: ${dealRes.error}` };
+    }
+    pipelineId = dealRes.data?.pipeline?.id || dealRes.data?.pipelineId;
   }
 
-  // Return summarized deal to reduce token usage
-  return addResponseNote(
-    {
-      success: true,
-      deal: summarizeDeal(response.data),
-      message: `Deal updated successfully`,
-    },
-    'Use get_deal_details(dealId) for complete deal information.'
-  );
+  const definitions = pipelineId ? await getPipelineFields(client, pipelineId) : [];
+  const routed = routeDealInput(data, definitions, { isCreate: false });
+
+  const errMsg = buildRoutingErrorMessage(routed);
+  if (errMsg) {
+    return { success: false, error: errMsg };
+  }
+
+  const payload: Record<string, any> = { ...routed.native };
+  if (Object.keys(routed.fieldValues).length > 0) payload.fieldValues = routed.fieldValues;
+
+  if (Object.keys(payload).length === 0) {
+    return { success: false, error: 'No fields to update — `data` was empty.' };
+  }
+
+  const response = await client.put(`/deals/${dealId}`, payload);
+  if (!response.success) {
+    return { success: false, error: `CRM API rejected update_deal: ${response.error}`, payload };
+  }
+
+  return {
+    success: true,
+    deal: summarizeDeal(response.data),
+    message: 'Deal updated successfully',
+    routedSummary: routed.routedSummary,
+    next_steps: ['Call get_deal_details(dealId) to verify the updated state.'],
+  };
 }
 
 /**
@@ -281,7 +316,11 @@ export const dealTools = [
   },
   {
     name: 'get_deal_details',
-    description: 'Get complete details about a specific deal including activities, notes, documents, and contact information.',
+    description:
+      'Get complete details about a specific deal including activities, notes, documents, contact information, and the full schema of custom fields for this deal\'s pipeline. ' +
+      'The response\'s `customFields` lists EVERY custom field defined for the pipeline (filled or empty, value=null when not set), ' +
+      'and `missingRequiredFields` lists the required ones with empty values. ' +
+      'Use this to answer "what info is missing on deal X" — the schema is embedded in the response.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -295,141 +334,45 @@ export const dealTools = [
   },
   {
     name: 'create_deal',
-    description: 'Create a new deal in a pipeline. Note: Subject to subscription limits.',
+    description:
+      'Create a new deal. Pass a single flat `data` object — mix native deal fields and pipeline-scoped custom fields freely. ' +
+      'Native: title (required), pipelineId (required), stageId (required), description, value (default 0), currency (default USD), priority (low|medium|high, default medium), contactId, assignedToId, labelIds, expectedCloseAt. ' +
+      'Custom keys: any field configured for the pipeline. The MCP fetches the pipeline schema and routes each key to the right place. ' +
+      'Note: deals do NOT have a free-form additionalInfo bucket. Unknown keys produce an error. ' +
+      'Example: {"data": {"title": "Polaris venta", "pipelineId": "abc", "stageId": "def", "tipo_de_propiedad": "Casa", "habitaciones": 3}}',
     inputSchema: {
       type: 'object',
       properties: {
-        title: {
-          type: 'string',
-          description: 'Title of the deal',
-        },
-        description: {
-          type: 'string',
-          description: 'Optional description',
-        },
-        value: {
-          type: 'number',
-          description: 'Deal value/amount',
-          default: 0,
-        },
-        currency: {
-          type: 'string',
-          description: 'Currency code (USD, EUR, etc.)',
-          default: 'USD',
-        },
-        priority: {
-          type: 'string',
-          enum: ['low', 'medium', 'high'],
-          description: 'Deal priority',
-          default: 'medium',
-        },
-        pipelineId: {
-          type: 'string',
-          description: 'ID of the pipeline',
-        },
-        stageId: {
-          type: 'string',
-          description: 'ID of the initial stage',
-        },
-        contactId: {
-          type: 'string',
-          description: 'Optional contact/client ID to associate',
-        },
-        assignedToId: {
-          type: 'string',
-          description: 'Optional user ID to assign the deal to',
-        },
-        labelIds: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Array of label IDs to attach',
-        },
-        expectedCloseAt: {
-          type: 'string',
-          description: 'Expected close date (ISO format)',
-        },
-        fieldValues: {
+        data: {
           type: 'object',
-          additionalProperties: { type: ['string', 'number', 'boolean', 'null'] },
-          description:
-            'Custom field values for this deal, keyed by the field\'s technical key (e.g. {"tipo_de_propiedad":"Casa","habitaciones":3}). ' +
-            'Call list_pipeline_fields(pipelineId) first to know which keys are available and their types. ' +
-            'Required fields will block creation if omitted.',
+          description: 'Flat object with all deal fields you want to set. Required: title, pipelineId, stageId.',
+          additionalProperties: true,
         },
       },
-      required: ['title', 'pipelineId', 'stageId'],
+      required: ['data'],
     },
   },
   {
     name: 'update_deal',
-    description: 'Update an existing deal. Can update any field including stage, status, assignee, etc.',
+    description:
+      'Update an existing deal. Pass a flat `data` object — only include keys to change. ' +
+      'Same routing as create_deal. To move stages, include `stageId` in `data`. To mark won/lost, include `status: "won"|"lost"`. ' +
+      'Send "" or null on a key to clear that value. Custom-field keys are routed automatically based on the deal\'s pipeline schema. ' +
+      'Example: {"dealId": "xyz", "data": {"status": "won", "closedAt": "2026-05-08", "tipo_de_propiedad": "Casa"}}',
     inputSchema: {
       type: 'object',
       properties: {
         dealId: {
           type: 'string',
-          description: 'The ID of the deal to update',
+          description: 'The ID of the deal to update.',
         },
-        title: {
-          type: 'string',
-          description: 'New title',
-        },
-        description: {
-          type: 'string',
-          description: 'New description',
-        },
-        value: {
-          type: 'number',
-          description: 'New value',
-        },
-        currency: {
-          type: 'string',
-          description: 'New currency',
-        },
-        priority: {
-          type: 'string',
-          enum: ['low', 'medium', 'high'],
-          description: 'New priority',
-        },
-        status: {
-          type: 'string',
-          enum: ['active', 'won', 'lost'],
-          description: 'Deal status',
-        },
-        stageId: {
-          type: 'string',
-          description: 'Move to this stage',
-        },
-        contactId: {
-          type: 'string',
-          description: 'Associate with this contact',
-        },
-        assignedToId: {
-          type: 'string',
-          description: 'Assign to this user',
-        },
-        labelIds: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Update labels',
-        },
-        expectedCloseAt: {
-          type: 'string',
-          description: 'Expected close date',
-        },
-        closedAt: {
-          type: 'string',
-          description: 'Actual close date',
-        },
-        fieldValues: {
+        data: {
           type: 'object',
-          additionalProperties: { type: ['string', 'number', 'boolean', 'null'] },
-          description:
-            'Custom field values to update, keyed by the field\'s technical key. Send "" or null to clear an existing value. ' +
-            'Only the keys you include are touched — others are left as-is.',
+          description: 'Flat object with the fields to change.',
+          additionalProperties: true,
         },
       },
-      required: ['dealId'],
+      required: ['dealId', 'data'],
     },
   },
   {
@@ -476,21 +419,6 @@ export const dealTools = [
         },
       },
       required: ['dealId'],
-    },
-  },
-  {
-    name: 'list_pipeline_fields',
-    description:
-      'List the custom field definitions configured for a pipeline (read-only). ' +
-      'Use this BEFORE create_deal/update_deal to know which keys are available, their types ' +
-      '(text/textarea/number/currency/select/date/boolean) and which are required. ' +
-      'The returned `key` is what you use in the `fieldValues` parameter.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        pipelineId: { type: 'string', description: 'Pipeline ID whose custom fields you want to list' },
-      },
-      required: ['pipelineId'],
     },
   },
 ];

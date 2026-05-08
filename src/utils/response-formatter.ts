@@ -21,6 +21,67 @@ export function compactFieldValues(fieldValues: any): Record<string, string | nu
 }
 
 /**
+ * Merge a record's `fieldValues` (the values stored on this contact/deal) with the
+ * field definitions configured at the workspace/pipeline level.
+ *
+ * Returns:
+ *   - `customFields`: every defined field with `{key, name, type, required, options, value}`,
+ *     where `value` is null if the record doesn't have it filled. Plus any orphan values
+ *     on the record that no longer match a definition (`legacy: true`).
+ *   - `missingRequiredFields`: a quick list of required fields with empty/null value, so the
+ *     agent can answer "what's missing?" without re-iterating the full list.
+ */
+export function mergeFieldsWithDefinitions(
+  fieldValues: any,
+  definitions: any[],
+): { customFields: any[]; missingRequiredFields: any[] } {
+  const valuesByKey = new Map<string, any>();
+  if (Array.isArray(fieldValues)) {
+    for (const fv of fieldValues) {
+      const key = fv?.field?.key;
+      if (key) valuesByKey.set(key, fv.value ?? null);
+    }
+  }
+
+  const defs = Array.isArray(definitions) ? definitions : [];
+  const seenKeys = new Set<string>();
+  const customFields: any[] = [];
+
+  for (const def of defs) {
+    if (!def?.key) continue;
+    seenKeys.add(def.key);
+    const value = valuesByKey.has(def.key) ? valuesByKey.get(def.key) : null;
+    const entry: any = {
+      key: def.key,
+      name: def.name,
+      type: def.type,
+      required: !!def.required,
+      options: def.options ?? null,
+      value,
+    };
+    // Pass through the admin-defined placeholder/help text so the agent knows how to fill it
+    if (def.placeholder) entry.placeholder = def.placeholder;
+    customFields.push(entry);
+  }
+
+  // Orphans: values stored on the record whose definition was removed/renamed
+  for (const [key, value] of valuesByKey.entries()) {
+    if (seenKeys.has(key)) continue;
+    customFields.push({ key, name: key, type: 'unknown', required: false, options: null, value, legacy: true });
+  }
+
+  const missingRequiredFields = customFields
+    .filter((f) => f.required && (f.value === null || f.value === undefined || f.value === ''))
+    .map((f) => {
+      const out: any = { key: f.key, name: f.name, type: f.type, options: f.options };
+      if (f.placeholder) out.placeholder = f.placeholder;
+      return out;
+    });
+
+  return { customFields, missingRequiredFields };
+}
+
+/**
  * Summarize a deal object for list views
  * Removes nested objects and keeps only essential fields
  */
@@ -53,10 +114,14 @@ export function summarizeDeal(deal: any): any {
 
 /**
  * Summarize a deal object for detail views
- * Keeps more information than list view but simplifies nested objects
+ * Keeps more information than list view but simplifies nested objects.
+ *
+ * When `fieldDefinitions` is supplied, `customFields` lists every defined field for
+ * the deal's pipeline (value = null for unfilled), and `missingRequiredFields` lists
+ * required fields that are empty.
  */
-export function summarizeDealForDetails(deal: any): any {
-  return {
+export function summarizeDealForDetails(deal: any, fieldDefinitions?: any[]): any {
+  const base = {
     id: deal.id,
     title: deal.title,
     description: deal.description,
@@ -68,38 +133,44 @@ export function summarizeDealForDetails(deal: any): any {
     closedAt: deal.closedAt,
     createdAt: deal.createdAt,
     updatedAt: deal.updatedAt,
-    // Simplified stage (only essential fields)
     stage: deal.stage ? {
       id: deal.stage.id,
       name: deal.stage.name,
       description: deal.stage.description,
     } : null,
-    // Simplified pipeline (only essential fields)
     pipeline: deal.pipeline ? {
       id: deal.pipeline.id,
       name: deal.pipeline.name,
       description: deal.pipeline.description,
     } : null,
-    // Simplified contact (only essential fields)
     contact: deal.contact ? {
       id: deal.contact.id,
       name: deal.contact.name,
       email: deal.contact.email,
       phoneNumber: deal.contact.phoneNumber,
     } : null,
-    // Simplified assignee (only essential fields)
     assignedTo: deal.assignedTo ? {
       id: deal.assignedTo.id,
       name: deal.assignedTo.name,
       email: deal.assignedTo.email,
     } : null,
-    // Simplified labels (only names)
     labels: deal.labels?.map((l: any) => l.name) || [],
-    // Keep activities, notes, and documents (important for context)
     activities: deal.activities || [],
     notes: deal.notes || [],
     documents: deal.documents || [],
-    // Custom fields with full schema info so the agent knows the type/required of each
+  };
+
+  if (fieldDefinitions !== undefined) {
+    const merged = mergeFieldsWithDefinitions(deal.fieldValues, fieldDefinitions);
+    return {
+      ...base,
+      customFields: merged.customFields,
+      missingRequiredFields: merged.missingRequiredFields,
+    };
+  }
+
+  return {
+    ...base,
     customFields: Array.isArray(deal.fieldValues)
       ? deal.fieldValues.map((fv: any) => ({
           key: fv.field?.key,
@@ -133,12 +204,29 @@ export function summarizeContact(contact: any): any {
 }
 
 /**
- * Detail variant for contacts: includes full schema info per field
+ * Detail variant for contacts: includes full schema info per field.
+ *
+ * When `fieldDefinitions` is supplied, `customFields` lists EVERY defined field
+ * (with value = null for those the contact hasn't filled), and `missingRequiredFields`
+ * surfaces required fields that are empty so the agent can answer "what's missing?"
+ * without inferring. Without definitions, falls back to listing only the fields
+ * the contact already has values for.
  */
-export function summarizeContactForDetails(contact: any): any {
-  return {
+export function summarizeContactForDetails(contact: any, fieldDefinitions?: any[]): any {
+  // additionalInfo can be stored either as an object or as a JSON-serialized string.
+  // Normalize to an object so the agent gets a consistent shape and doesn't have to
+  // know whether to JSON.parse it.
+  let normalizedAdditionalInfo = contact.additionalInfo ?? null;
+  if (typeof normalizedAdditionalInfo === 'string') {
+    try {
+      const parsed = JSON.parse(normalizedAdditionalInfo);
+      if (parsed && typeof parsed === 'object') normalizedAdditionalInfo = parsed;
+    } catch { /* leave as string if it's not valid JSON */ }
+  }
+
+  const base = {
     ...summarizeContact(contact),
-    additionalInfo: contact.additionalInfo,
+    additionalInfo: normalizedAdditionalInfo,
     avatarUrl: contact.avatarUrl,
     identifier: contact.identifier,
     createdAt: contact.createdAt,
@@ -150,6 +238,19 @@ export function summarizeContactForDetails(contact: any): any {
       pipelineId: d.pipeline?.id,
       value: d.value,
     })) || [],
+  };
+
+  if (fieldDefinitions !== undefined) {
+    const merged = mergeFieldsWithDefinitions(contact.fieldValues, fieldDefinitions);
+    return {
+      ...base,
+      customFields: merged.customFields,
+      missingRequiredFields: merged.missingRequiredFields,
+    };
+  }
+
+  return {
+    ...base,
     customFields: Array.isArray(contact.fieldValues)
       ? contact.fieldValues.map((fv: any) => ({
           key: fv.field?.key,
