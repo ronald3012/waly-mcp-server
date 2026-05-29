@@ -129,12 +129,15 @@ export async function createContact(client, args) {
     if (!response.success) {
         return { success: false, error: `CRM API rejected create_contact: ${response.error}`, payload };
     }
+    // Waly's POST /contacts returns { message, contact: { id, ... } } — the id is nested under `contact`.
+    const newContactRecord = response.data?.contact ?? response.data;
+    const newContactId = newContactRecord?.id;
     return {
         success: true,
-        contact: summarizeContact(response.data),
-        message: `Contact "${data.name}" created successfully`,
+        contactId: newContactId,
+        contact: summarizeContact(newContactRecord),
+        message: `Contact "${data.name}" created. Use contactId="${newContactId}" for create_deal and other follow-up calls.`,
         routedSummary: routed.routedSummary,
-        next_steps: ['Call get_contact_details(contactId) to inspect the full record with merged schema.'],
     };
 }
 /**
@@ -268,13 +271,15 @@ export const contactTools = [
         description: 'Update an existing contact. Pass a flat `data` object — only include the keys you want to change. ' +
             'Same routing as create_contact: native keys go to the top level, defined custom-field keys go to `fieldValues`, leftover keys go to `additionalInfo`. ' +
             'Send "" or null on a key to clear that value. Keys you don\'t include are left untouched. ' +
-            'Example: {"contactId": "abc123", "data": {"vehiculo": "Honda CRB 2016", "empresa": "RAR WASH", "clientStatus": "client"}}',
+            '⚠ `contactId` MUST be the CUID returned by register_lead, search_contacts or get_contact_details (a string like "cmpqk0y900ddlu01mmmc18jq"). ' +
+            'NEVER pass an email address or a name as contactId — those are NOT IDs and will fail silently. ' +
+            'Example: {"contactId": "cmpqk0y900ddlu01mmmc18jq", "data": {"estado_civil": "casada", "profesion_u_oficio": "contadora"}}',
         inputSchema: {
             type: 'object',
             properties: {
                 contactId: {
                     type: 'string',
-                    description: 'The ID of the contact to update.',
+                    description: 'The CUID of the contact (e.g. "cmpqk0y900ddlu01mmmc18jq"). NEVER an email — emails are not contact IDs.',
                 },
                 data: {
                     type: 'object',

@@ -111,11 +111,23 @@ export async function createDeal(client: CRMApiClient, args: unknown) {
   if (!pipelineId || typeof pipelineId !== 'string') {
     return { success: false, error: "Field 'pipelineId' is required to know which pipeline schema to use." };
   }
-  if (!data.stageId || typeof data.stageId !== 'string') {
-    return { success: false, error: "Field 'stageId' is required (the initial stage of the deal)." };
-  }
   if (!data.title || typeof data.title !== 'string' || !data.title.trim()) {
     return { success: false, error: "Field 'title' is required and must be a non-empty string." };
+  }
+
+  // stageId is optional: if missing, default to the first stage of the pipeline (order=0).
+  // The agent shouldn't have to know stage IDs to register a new deal.
+  if (!data.stageId || typeof data.stageId !== 'string') {
+    const pipelineRes = await client.get(`/pipelines/${pipelineId}`);
+    if (!pipelineRes.success) {
+      return { success: false, error: `Could not load pipeline to pick default stage: ${pipelineRes.error}` };
+    }
+    const stages = (pipelineRes.data?.stages || []) as Array<{ id: string; order: number }>;
+    const firstStage = stages.slice().sort((a, b) => a.order - b.order)[0];
+    if (!firstStage) {
+      return { success: false, error: `Pipeline ${pipelineId} has no stages — cannot create a deal.` };
+    }
+    data.stageId = firstStage.id;
   }
 
   const definitions = await getPipelineFields(client, pipelineId);
@@ -140,12 +152,13 @@ export async function createDeal(client: CRMApiClient, args: unknown) {
     return { success: false, error: `CRM API rejected create_deal: ${response.error}`, payload };
   }
 
+  const newDealId = response.data?.id;
   return {
     success: true,
+    dealId: newDealId,
     deal: summarizeDeal(response.data),
-    message: `Deal "${data.title}" created successfully`,
+    message: `Deal "${data.title}" created. Use dealId="${newDealId}" for create_note, move_deal_to_stage and other follow-up calls.`,
     routedSummary: routed.routedSummary,
-    next_steps: ['Call get_deal_details(dealId) to inspect the full record with merged schema.'],
   };
 }
 
@@ -336,16 +349,16 @@ export const dealTools = [
     name: 'create_deal',
     description:
       'Create a new deal. Pass a single flat `data` object — mix native deal fields and pipeline-scoped custom fields freely. ' +
-      'Native: title (required), pipelineId (required), stageId (required), description, value (default 0), currency (default USD), priority (low|medium|high, default medium), contactId, assignedToId, labelIds, expectedCloseAt. ' +
+      'Native: title (required), pipelineId (required), stageId (optional — defaults to the first stage of the pipeline), description, value (default 0), currency (default USD), priority (low|medium|high, default medium), contactId, assignedToId, labelIds, expectedCloseAt. ' +
       'Custom keys: any field configured for the pipeline. The MCP fetches the pipeline schema and routes each key to the right place. ' +
       'Note: deals do NOT have a free-form additionalInfo bucket. Unknown keys produce an error. ' +
-      'Example: {"data": {"title": "Polaris venta", "pipelineId": "abc", "stageId": "def", "tipo_de_propiedad": "Casa", "habitaciones": 3}}',
+      'Example: {"data": {"title": "Polaris venta", "pipelineId": "abc", "contactId": "xyz", "tipo_de_propiedad": "Casa", "habitaciones": 3}}',
     inputSchema: {
       type: 'object',
       properties: {
         data: {
           type: 'object',
-          description: 'Flat object with all deal fields you want to set. Required: title, pipelineId, stageId.',
+          description: 'Flat object with all deal fields you want to set. Required: title, pipelineId. Optional: stageId (defaults to the pipeline\'s first stage).',
           additionalProperties: true,
         },
       },
@@ -358,13 +371,15 @@ export const dealTools = [
       'Update an existing deal. Pass a flat `data` object — only include keys to change. ' +
       'Same routing as create_deal. To move stages, include `stageId` in `data`. To mark won/lost, include `status: "won"|"lost"`. ' +
       'Send "" or null on a key to clear that value. Custom-field keys are routed automatically based on the deal\'s pipeline schema. ' +
-      'Example: {"dealId": "xyz", "data": {"status": "won", "closedAt": "2026-05-08", "tipo_de_propiedad": "Casa"}}',
+      '⚠ `dealId` MUST be the CUID returned by register_lead, list_deals or get_deal_details (a string like "cmpqfdpr00ctlu01du0uisuy"). ' +
+      'NEVER pass an email, a contact name, or the deal title as dealId — those are NOT IDs and will fail silently. ' +
+      'Example: {"dealId": "cmpqfdpr00ctlu01du0uisuy", "data": {"forma_de_pago": "Financiamiento", "esta_precalificado": true}}',
     inputSchema: {
       type: 'object',
       properties: {
         dealId: {
           type: 'string',
-          description: 'The ID of the deal to update.',
+          description: 'The CUID of the deal (e.g. "cmpqfdpr00ctlu01du0uisuy"). NEVER an email or title — those are not deal IDs.',
         },
         data: {
           type: 'object',

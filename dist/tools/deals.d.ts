@@ -29,20 +29,21 @@ export declare function createDeal(client: CRMApiClient, args: unknown): Promise
     success: boolean;
     error: string;
     payload?: undefined;
+    dealId?: undefined;
     deal?: undefined;
     message?: undefined;
     routedSummary?: undefined;
-    next_steps?: undefined;
 } | {
     success: boolean;
     error: string;
     payload: Record<string, any>;
+    dealId?: undefined;
     deal?: undefined;
     message?: undefined;
     routedSummary?: undefined;
-    next_steps?: undefined;
 } | {
     success: boolean;
+    dealId: any;
     deal: any;
     message: string;
     routedSummary: {
@@ -50,7 +51,6 @@ export declare function createDeal(client: CRMApiClient, args: unknown): Promise
         fieldValues: string[];
         additionalInfo: string[];
     };
-    next_steps: string[];
     error?: undefined;
     payload?: undefined;
 }>;

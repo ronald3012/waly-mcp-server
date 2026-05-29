@@ -55,6 +55,7 @@ import { analyticsTools, handleAnalyticsTool } from './tools/analytics.js';
 import { noteTools, handleNoteTool } from './tools/notes.js';
 import { calendarTools, handleCalendarTool } from './tools/calendar.js';
 import { labelTools, handleLabelTool } from './tools/labels.js';
+import { leadTools, handleLeadTool } from './tools/leads.js';
 
 /**
  * All available tools combined
@@ -69,6 +70,7 @@ const allTools = [
   ...noteTools,
   ...calendarTools,
   ...labelTools,
+  ...leadTools,
 ];
 
 /**
@@ -127,6 +129,8 @@ function createServer(externalBearerToken?: string): Server {
         result = await handleCalendarTool(name, args, client);
       } else if (labelTools.some(t => t.name === name)) {
         result = await handleLabelTool(name, args, client);
+      } else if (leadTools.some(t => t.name === name)) {
+        result = await handleLeadTool(name, args, client);
       } else {
         throw new McpError(
           ErrorCode.MethodNotFound,

@@ -67,13 +67,15 @@ export async function deleteNote(client, args) {
 export const noteTools = [
     {
         name: 'create_note',
-        description: 'Add a note to a deal. Automatically creates an activity record for the note.',
+        description: 'Add a note to a deal. Automatically creates an activity record for the note. ' +
+            '⚠ `dealId` MUST be the CUID returned by register_lead, list_deals or get_deal_details (a string like "cmpqfdpr00ctlu01du0uisuy"). ' +
+            'NEVER pass an email, a contact name, or the deal title as dealId — those are NOT IDs and will fail silently.',
         inputSchema: {
             type: 'object',
             properties: {
                 dealId: {
                     type: 'string',
-                    description: 'The ID of the deal to add the note to',
+                    description: 'The CUID of the deal (e.g. "cmpqfdpr00ctlu01du0uisuy"). NEVER an email or title — those are not deal IDs.',
                 },
                 content: {
                     type: 'string',

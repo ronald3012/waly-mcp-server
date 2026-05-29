@@ -38,20 +38,21 @@ export declare function createContact(client: CRMApiClient, args: unknown): Prom
     success: boolean;
     error: string;
     payload?: undefined;
+    contactId?: undefined;
     contact?: undefined;
     message?: undefined;
     routedSummary?: undefined;
-    next_steps?: undefined;
 } | {
     success: boolean;
     error: string;
     payload: Record<string, any>;
+    contactId?: undefined;
     contact?: undefined;
     message?: undefined;
     routedSummary?: undefined;
-    next_steps?: undefined;
 } | {
     success: boolean;
+    contactId: any;
     contact: any;
     message: string;
     routedSummary: {
@@ -59,7 +60,6 @@ export declare function createContact(client: CRMApiClient, args: unknown): Prom
         fieldValues: string[];
         additionalInfo: string[];
     };
-    next_steps: string[];
     error?: undefined;
     payload?: undefined;
 }>;
