@@ -143,6 +143,8 @@ export declare const dealTools: ({
             };
             dealId?: undefined;
             data?: undefined;
+            withinMinutes?: undefined;
+            stageIds?: undefined;
         };
         required: string[];
     };
@@ -163,6 +165,8 @@ export declare const dealTools: ({
             priority?: undefined;
             search?: undefined;
             data?: undefined;
+            withinMinutes?: undefined;
+            stageIds?: undefined;
         };
         required: string[];
     };
@@ -184,6 +188,8 @@ export declare const dealTools: ({
             priority?: undefined;
             search?: undefined;
             dealId?: undefined;
+            withinMinutes?: undefined;
+            stageIds?: undefined;
         };
         required: string[];
     };
@@ -208,6 +214,8 @@ export declare const dealTools: ({
             assignedToId?: undefined;
             priority?: undefined;
             search?: undefined;
+            withinMinutes?: undefined;
+            stageIds?: undefined;
         };
         required: string[];
     };
@@ -231,10 +239,54 @@ export declare const dealTools: ({
             priority?: undefined;
             search?: undefined;
             data?: undefined;
+            withinMinutes?: undefined;
+            stageIds?: undefined;
+        };
+        required: string[];
+    };
+} | {
+    name: string;
+    description: string;
+    inputSchema: {
+        type: string;
+        properties: {
+            pipelineId: {
+                type: string;
+                description: string;
+            };
+            withinMinutes: {
+                type: string;
+                description: string;
+            };
+            stageIds: {
+                type: string;
+                items: {
+                    type: string;
+                };
+                description: string;
+            };
+            stageId?: undefined;
+            labelId?: undefined;
+            assignedToId?: undefined;
+            priority?: undefined;
+            search?: undefined;
+            dealId?: undefined;
+            data?: undefined;
         };
         required: string[];
     };
 })[];
+/**
+ * List deals from a pipeline that had activity (any field change, stage move,
+ * note added, priority adjusted) within the last N minutes. Filter applies on
+ * `deal.updatedAt`.
+ *
+ * Designed for background reconcilers and change-watchers that should react
+ * only to recent deltas instead of re-scanning the entire pipeline on every
+ * cycle. If the response is empty, the caller can safely skip work for this
+ * cycle.
+ */
+export declare function listRecentlyChangedDeals(client: CRMApiClient, args: unknown): Promise<any>;
 /**
  * List the custom field definitions configured for a pipeline (read-only).
  * The agent uses this to know which keys, types, and options exist before populating fieldValues.

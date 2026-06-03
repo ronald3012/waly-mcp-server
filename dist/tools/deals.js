@@ -378,6 +378,32 @@ export const dealTools = [
         },
     },
     {
+        name: 'list_recently_changed_deals',
+        description: 'Returns deals from a pipeline whose `updatedAt` falls within the last N minutes (any field change, stage move, note added, priority adjusted). ' +
+            'Designed for background reconcilers and change-watchers: instead of scanning every deal on every cycle, fetch only the deltas since your last check. ' +
+            'If the response is empty, the pipeline had no activity in that window — the caller should skip work for this cycle. ' +
+            'Example: list_recently_changed_deals({"pipelineId": "abc", "withinMinutes": 35, "stageIds": ["s1","s2","s3"]}).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                pipelineId: {
+                    type: 'string',
+                    description: 'Pipeline ID (required).',
+                },
+                withinMinutes: {
+                    type: 'number',
+                    description: 'How far back to look, in minutes. Default 30. Max 1440 (24h).',
+                },
+                stageIds: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Optional. Restrict the search to specific stage IDs. If omitted, all stages of the pipeline are considered.',
+                },
+            },
+            required: ['pipelineId'],
+        },
+    },
+    {
         name: 'get_deal_activities',
         description: 'Get the activity timeline for a deal (stage changes, updates, etc.)',
         inputSchema: {
@@ -392,6 +418,71 @@ export const dealTools = [
         },
     },
 ];
+/**
+ * List deals from a pipeline that had activity (any field change, stage move,
+ * note added, priority adjusted) within the last N minutes. Filter applies on
+ * `deal.updatedAt`.
+ *
+ * Designed for background reconcilers and change-watchers that should react
+ * only to recent deltas instead of re-scanning the entire pipeline on every
+ * cycle. If the response is empty, the caller can safely skip work for this
+ * cycle.
+ */
+export async function listRecentlyChangedDeals(client, args) {
+    const schema = z.object({
+        pipelineId: validators.pipelineId,
+        withinMinutes: z.number().int().min(1).max(1440).optional().default(30),
+        stageIds: z.array(z.string()).optional(),
+    });
+    const parsed = validateArgs(schema, args);
+    const { pipelineId, stageIds } = parsed;
+    const withinMinutes = parsed.withinMinutes ?? 30;
+    const cutoff = Date.now() - withinMinutes * 60_000;
+    const cutoffIso = new Date(cutoff).toISOString();
+    // If stageIds are provided, query each stage independently to avoid silent
+    // pagination cliffs from a single broader call. Otherwise one wide call.
+    let rawDeals = [];
+    if (stageIds && stageIds.length > 0) {
+        const seen = new Set();
+        for (const stageId of stageIds) {
+            const r = await client.get('/deals', { pipelineId, stageId });
+            if (!r.success)
+                throw new Error(`Failed to list deals for stageId=${stageId}: ${r.error}`);
+            for (const d of (r.data || [])) {
+                if (d?.id && !seen.has(d.id)) {
+                    seen.add(d.id);
+                    rawDeals.push(d);
+                }
+            }
+        }
+    }
+    else {
+        const r = await client.get('/deals', { pipelineId });
+        if (!r.success)
+            throw new Error(`Failed to list deals: ${r.error}`);
+        rawDeals = r.data || [];
+    }
+    const recent = rawDeals.filter((d) => {
+        if (!d?.updatedAt)
+            return false;
+        return new Date(d.updatedAt).getTime() >= cutoff;
+    });
+    const summarized = recent.map((d) => ({
+        ...summarizeDeal(d),
+        updatedAt: d.updatedAt,
+    }));
+    summarized.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    return addResponseNote({
+        deals: summarized,
+        count: summarized.length,
+        withinMinutes,
+        changedSince: cutoffIso,
+        pipelineId,
+        stageIds: stageIds ?? null,
+    }, summarized.length === 0
+        ? `No deals had activity in the last ${withinMinutes} minutes. Pipeline is stable for this window — safe to skip work for this cycle.`
+        : `${summarized.length} deal(s) had activity since ${cutoffIso}. Use get_deal_details(dealId) for full state including notes, customFields, and activities.`);
+}
 /**
  * List the custom field definitions configured for a pipeline (read-only).
  * The agent uses this to know which keys, types, and options exist before populating fieldValues.
@@ -441,6 +532,8 @@ export async function handleDealTool(toolName, args, client) {
             return await getDealActivities(client, args);
         case 'list_pipeline_fields':
             return await listPipelineFields(client, args);
+        case 'list_recently_changed_deals':
+            return await listRecentlyChangedDeals(client, args);
         default:
             throw new Error(`Unknown deal tool: ${toolName}`);
     }
